@@ -183,6 +183,10 @@ file_prefix_conc = os.path.join(data, "conc")
 file_prefix_part = os.path.join(data, "part")
 stage_dir = None
 stage_budget = int(args.stage_budget_gb * 1024**3)
+free = shutil.disk_usage(data).free
+if free < 2 * stage_budget:
+    parser.error(f"only {free/1e9:.1f} GB free on {data}, need {2*stage_budget/1e9:.1f} GB; "
+                 f"aborting (staged files in {args.stage_dir} are untouched)")
 if args.stage_dir:
     stage_dir = Path(args.stage_dir) / (
         f"{zlib.crc32(os.path.abspath(data).encode()):08x}_{args.run_id}_{args.shot}"
@@ -205,8 +209,12 @@ def flush_stage():
     files.sort(key=lambda f: f.name.startswith("ckpt_"))  # ckpt_* last
     for f in files:
         tmp = Path(data) / f".{f.name}.tmp"
-        shutil.copy2(f, tmp)
-        os.replace(tmp, Path(data) / f.name)
+        try:
+            shutil.copy2(f, tmp)
+            os.replace(tmp, Path(data) / f.name)
+        except OSError:
+            tmp.unlink(missing_ok=True)
+            raise
         if not f.name.startswith("ckpt_"):
             f.unlink()
 
