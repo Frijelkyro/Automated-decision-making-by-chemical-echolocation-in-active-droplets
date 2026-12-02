@@ -74,6 +74,8 @@ def main():
     ap.add_argument("--wall-repulsion", type=float, default=5.0, help="0 = pure shortest path")
     ap.add_argument("--dpi", type=int, default=200)
     ap.add_argument("--skip-existing", action="store_true")
+    ap.add_argument("--run-id", nargs="+", help="only these configuration IDs")
+    ap.add_argument("--shot", type=int, help="only this shot number")
     a = ap.parse_args()
 
     cfg = load_toml(a.config)
@@ -122,8 +124,12 @@ def main():
         keys = list(reg["grid"])
         for i, vals in enumerate(itertools.product(*reg["grid"].values())):
             par, run_id = defaults | dict(zip(keys, vals)), f"{reg['name']}_c{i:04d}"
+            if a.run_id and run_id not in a.run_id:
+                continue
             label = ", ".join(f"{k}={par[k]}" for k in keys)
             for shot_dir in sorted((series_dir / run_id).glob("shot_*")):
+                if a.shot is not None and shot_dir.name != f"shot_{a.shot:03d}":
+                    continue
                 png = out / run_id / f"{shot_dir.name}.png"
                 if a.skip_existing and png.exists():
                     continue

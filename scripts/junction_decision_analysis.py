@@ -20,6 +20,7 @@ that fall beyond the checkpoint's progress time.
 Outputs (default):
     <output_root>/<series>/decision_analysis/<run_id>/
         particle_decision_average_vs_junction.png
+        success_vs_birth_time.{png,csv}
         particle_decision_averages.csv (including per-junction standard deviation)
         particle_success_summary.csv (overall success fraction per particle)
         decision_integrity_audit.csv
@@ -716,6 +717,67 @@ def plot_particle_decisions(
     plt.close(fig)
 
 
+def write_success_vs_birth(
+    sums,
+    counts,
+    birth_sum,
+    birth_n,
+    title,
+    png_path,
+    csv_path,
+    dpi,
+):
+    """Plot pooled success vs. mean birth time, with one point per particle slot."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    tot: dict[int, float] = defaultdict(float)
+    tot_n: Counter = Counter()
+    for (pid, label), n in counts.items():
+        tot[pid] += sums[(pid, label)]
+        tot_n[pid] += n
+
+    rows = []
+    for pid in sorted(tot_n):
+        if not birth_n.get(pid):
+            continue
+        successes, n = tot[pid], tot_n[pid]
+        lo, hi = wilson_ci(int(round(successes)), n)
+        rows.append((pid, birth_sum[pid] / birth_n[pid], successes / n, lo, hi, n, birth_n[pid]))
+    if not rows:
+        return None
+
+    with csv_path.open("w", newline="") as fh:
+        writer = csv.writer(fh)
+        writer.writerow([
+            "particle_id", "mean_birth_time", "success_fraction", "ci95_lower",
+            "ci95_upper", "number_of_decisions", "shots_with_events",
+        ])
+        for row in rows:
+            writer.writerow([
+                row[0], f"{row[1]:.8g}", f"{row[2]:.8g}", f"{row[3]:.8g}",
+                f"{row[4]:.8g}", row[5], row[6],
+            ])
+
+    x, y, lo, hi = (
+        np.array([row[i] for row in rows]) for i in (1, 2, 3, 4)
+    )
+    fig, ax = plt.subplots(figsize=(8, 5))
+    ax.errorbar(
+        x, y, yerr=[y - lo, hi - y], fmt="o", ms=3, lw=0.8,
+        elinewidth=0.8, capsize=2, color="C0",
+    )
+    ax.set_ylim(0, 1)
+    ax.set_xlabel("Mean particle birth time [sim. time]")
+    ax.set_ylabel("Success rate (all junctions, all shots)")
+    ax.grid(True, alpha=0.3)
+    ax.set_title(f"{title}\nOne point per particle slot; error bars = 95% Wilson CI", fontsize=10)
+    fig.savefig(png_path, dpi=dpi, bbox_inches="tight")
+    plt.close(fig)
+    return png_path
+
+
 def json_safe(value: Any):
     if isinstance(value, Path):
         return str(value)
@@ -764,6 +826,8 @@ def evaluate_configuration(
     sums: dict[tuple[int, str], float] = {}
     sums_sq: dict[tuple[int, str], float] = {}
     counts: Counter = Counter()
+    birth_sum: dict[int, float] = defaultdict(float)
+    birth_n: Counter = Counter()
     label_order: dict[str, int] = {}
     audit_totals = Counter()
     audit_assessable_shots = 0
@@ -801,6 +865,11 @@ def evaluate_configuration(
             if event_keep.any():
                 shots_with_events += 1
             total_events += int(event_keep.sum())
+            if meta["birth_times"] is not None:
+                for pid in np.unique(events["pid"][event_keep]):
+                    if 0 <= pid < len(meta["birth_times"]):
+                        birth_sum[int(pid)] += float(meta["birth_times"][pid])
+                        birth_n[int(pid)] += 1
 
             zones_path = resolve_zones_file(spec.params, root)
             labels = zone_labels(zones_path)
@@ -894,6 +963,22 @@ def evaluate_configuration(
         plot_path = None
         notes.append("no decision events remained after per-shot progress filtering; no plot written")
 
+    success_birth_png = config_dir / "success_vs_birth_time.png"
+    success_birth_csv = config_dir / "success_vs_birth_time.csv"
+    if counts and write_success_vs_birth(
+        sums,
+        counts,
+        birth_sum,
+        birth_n,
+        f"{series_name} | {run_id} | {grid_text}",
+        success_birth_png,
+        success_birth_csv,
+        args.dpi,
+    ) is None:
+        success_birth_png = None
+        success_birth_csv = None
+        notes.append("no checkpoint birth_times available; success_vs_birth_time not written")
+
     summary = {
         "series": series_name,
         "run_id": run_id,
@@ -925,6 +1010,8 @@ def evaluate_configuration(
             "averages_csv": str(avg_csv),
             "particle_success_csv": str(success_csv),
             "audit_csv": str(audit_path),
+            "success_vs_birth_png": str(success_birth_png) if success_birth_png else None,
+            "success_vs_birth_csv": str(success_birth_csv) if success_birth_csv else None,
         },
     }
     (config_dir / "decision_audit_summary.json").write_text(
@@ -955,6 +1042,8 @@ def evaluate_configuration(
     print(f"Audit CSV: {audit_path}")
     print(f"Averages CSV: {avg_csv}")
     print(f"Particle success CSV: {success_csv}")
+    if success_birth_png:
+        print(f"Success vs. birth-time plot: {success_birth_png}")
     if plot_path:
         print(f"Plot: {plot_path}")
     return summary
