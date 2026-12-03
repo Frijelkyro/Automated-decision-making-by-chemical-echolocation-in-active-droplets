@@ -1,0 +1,23 @@
+[presentation]
+# Experiment TOML = series + maze (via its maze_config). Another maze = another experiment TOML.
+experiment = "experiments/ran_experiment_long_duration.toml"
+
+title = "Fullsize Droplet maze: long time behavior"
+subtitle = ""
+author = "Eric Sebastian Höfling"
+# institute = ""
+date = ""                      # empty = \today
+
+# Configurations to show: indices (only valid with ONE regime) and/or run_ids like "rate-sweep_c0003".
+# Index 3 and 10 are both emission_rate 0.02 in the current sweep.
+runs = [0, 1, 2]         # 0.05, 0.1, 0.2
+sort_by = "emission_rate"      # slide order ("" = keep the order above)
+
+concentration_shot = 0         # plot_path_concentration plots of shot_000
+
+# Optional extra section: concentration profiles for different removal delays (grim_reaper_delay).
+# reaper_delay_runs = ["rate-sweep_c0000", "reaper-sweep_c0001"]
+# reaper_sort_by = "grim_reaper_delay"
+
+# Optional section with exit-time histogram + exit vs. spawn time.
+exit_time = true
