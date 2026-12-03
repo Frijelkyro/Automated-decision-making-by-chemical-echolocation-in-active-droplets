@@ -1,0 +1,32 @@
+[series]
+name = "qj_experiment_em_sweep_long_duration"
+data_root = "data"
+output_root = "output"
+
+[defaults]
+maze_config = "QJ01_config0"
+dt = 0.0005                # needs 200*dt <= 0.25
+beta = -8                  # Bp = beta*1e4; negative = repulsion
+emission_rate = 0.5        # droplets per time unit
+grim_reaper_delay = 1.0    # delay between reaching exit and removal
+desired_time = 2000         # total sim time; overrides num_particles
+n_steps = 100               # rolling buffer length (>= 2)
+# num_particles = 60       # only used if desired_time = 0
+part_every = 100           # particle snapshot interval (steps)
+conc_every = 100           # concentration snapshot interval, multiple of part_>
+test_run = false           # true forces the "Testrun" maze
+resume_simulation = true  # resume from ckpt_previous.npz
+seed = 0
+track_decisions = true     # needs zones_file
+zones_file = "different_mazes/QJ01_analysis/zone_masks.npz"
+decision_flush_loops = 1000
+stage_dir = "/dev/shm/maze_stage"   # tmpfs buffer for conc/part files
+stage_budget_gb = 0.05               # per job; total = this x --jobs
+
+
+[[regimes]]
+name = "qj_exp_em_long"
+shots = 12
+
+[regimes.grid]
+emission_rate = [0.05,0.1,0.2]
