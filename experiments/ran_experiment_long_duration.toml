@@ -5,7 +5,7 @@ output_root = "output"
 
 [defaults]
 maze_config = "Ran_maze_size_prop_to_droplet"
-dt = 0.0005
+dt = 0.00025
 beta = -8
 emission_rate = 0.5        # droplets per time unit
 grim_reaper_delay = 1.0
@@ -25,7 +25,7 @@ stage_budget_gb = 0.05               # per job; total = this x --jobs
 
 [[regimes]]
 name = "ran_long_dur"
-shots = 1
+shots = 12
 
 [regimes.grid]
 emission_rate = [0.05, 0.1, 0.2]
