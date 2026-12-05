@@ -404,13 +404,13 @@ if args.track_decisions:
     )
     if resumed_from_checkpoint:
         try:
-            with np.load(os.path.join(data, "ckpt_previous.npz"), allow_pickle=True) as state:
+            with np.load(os.path.join(data, resume_ckpt), allow_pickle=True) as state:
                 if "extra_state" in state:
                     extra_state = state["extra_state"].item()
                     if isinstance(extra_state, dict):
                         junction_tracker.restore_state(extra_state.get("junction_tracker"))
         except (OSError, ValueError):
-            parser.error("Unable to restore junction tracker state from ckpt_previous.npz")
+            parser.error(f"Unable to restore junction tracker state from {resume_ckpt}")
         truncate_decision_log_files(output_dir, resume_step)
 
 # Build one parameter source and serialize its legacy parameter-file keys from it.

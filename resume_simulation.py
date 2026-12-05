@@ -1,6 +1,7 @@
 import ast
 import os
 import random
+import re
 import numpy as np
 from storage import read_concentration
 
@@ -96,8 +97,9 @@ def resume_simulation_from_file(data, param_filename, maze, n_steps, ckpt_name="
     for prefix in (conc_prefix, part_prefix):
         prefix = os.path.basename(prefix)
         for filename in os.listdir(data):
-            if filename.startswith(prefix + "_") and filename.endswith(".npz"):
-                step = int(filename.rsplit("_", 1)[1][:-4])
+            match = re.fullmatch(r"(conc|part)_(\d+)\.npz", filename)
+            if match is not None and filename.startswith(prefix + "_"):
+                step = int(match.group(2))
                 if step > resume_step:
                     os.remove(os.path.join(data, filename))
 

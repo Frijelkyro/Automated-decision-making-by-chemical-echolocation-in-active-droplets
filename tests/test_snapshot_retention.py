@@ -119,3 +119,37 @@ def test_resume_uses_checkpoint_concentration_without_heatmap_file(tmp_path):
     assert restored[12]["junction_ids"].tolist() == ["J01"]
     assert restored[12]["junction_decision_events"] == [(9, 0.9, 0, 0, 1)]
     assert decision_file.read_text(encoding="utf-8").count("\n") == 3
+
+
+def test_resume_cleanup_ignores_non_numeric_snapshot_names(tmp_path):
+    np.savez(
+        tmp_path / "ckpt_previous.npz",
+        birth_times=np.array([0.0]),
+        active_mask=np.array([True]),
+        dead_tracker=np.array([False]),
+        exit_trigger_time=np.array([np.inf]),
+        step=10,
+        time=1.0,
+        num_particles=1,
+        dt=0.1,
+        concentration=np.ones((2, 2), dtype=np.float32),
+        particles=np.ones((1, 2)),
+        theta=np.zeros(1),
+        velocity=np.zeros((1, 2)),
+        ang_velocity=np.zeros(1),
+    )
+    (tmp_path / "param.txt").write_text("", encoding="utf-8")
+    for name in ("conc_metadata.npz", "part_metadata.npz", "conc_11.npz", "part_11.npz"):
+        (tmp_path / name).touch()
+
+    resume_simulation_from_file(
+        str(tmp_path),
+        str(tmp_path / "param.txt"),
+        np.ones((2, 2), dtype=np.int8),
+        3,
+    )
+
+    assert (tmp_path / "conc_metadata.npz").exists()
+    assert (tmp_path / "part_metadata.npz").exists()
+    assert not (tmp_path / "conc_11.npz").exists()
+    assert not (tmp_path / "part_11.npz").exists()
