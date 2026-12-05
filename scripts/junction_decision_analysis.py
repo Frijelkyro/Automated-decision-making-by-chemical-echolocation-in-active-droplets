@@ -644,6 +644,7 @@ def plot_particle_decisions(
     output_path: Path,
     n_shots: int,
     n_shots_with_events: int,
+    particle_birth_times: dict[int, float],
     decision_policy: str,
     dpi: int,
 ) -> None:
@@ -657,20 +658,30 @@ def plot_particle_decisions(
     pids = sorted({pid for pid, _ in counts})
     x = np.arange(len(labels))
     label_to_col = {label: i for i, label in enumerate(labels)}
-    success_by_particle = particle_success_fractions(sums, counts)
 
-    # A continuous heatmap palette maps lower particle IDs to the low end of
-    # viridis and higher IDs to the high end; sorting above guarantees ascending
-    # particle order regardless of which IDs are absent in the event logs.
-    if len(pids) == 1:
-        norm = Normalize(vmin=pids[0] - 0.5, vmax=pids[0] + 0.5)
+    has_birth_times = bool(pids) and all(
+        pid in particle_birth_times and math.isfinite(particle_birth_times[pid])
+        for pid in pids
+    )
+    if has_birth_times:
+        color_values = np.array([particle_birth_times[pid] for pid in pids], dtype=float)
+        color_label = "Mean particle birth time [sim. time]"
     else:
-        norm = Normalize(vmin=min(pids), vmax=max(pids))
+        color_values = np.asarray(pids, dtype=float)
+        color_label = "Particle slot ID (birth times unavailable)"
+
+    color_min = float(np.min(color_values))
+    color_max = float(np.max(color_values))
+    if color_min == color_max:
+        padding = max(abs(color_min) * 0.01, 0.5)
+        norm = Normalize(vmin=color_min - padding, vmax=color_max + padding)
+    else:
+        norm = Normalize(vmin=color_min, vmax=color_max)
     cmap = plt.get_cmap("viridis")
 
-    ncol = max(1, math.ceil(len(pids) / 25))
-    fig, ax = plt.subplots(figsize=(10 + 0.6 * ncol, 7))
-    for pid in pids:
+    fig, ax = plt.subplots(figsize=(10, 7))
+    fig.subplots_adjust(left=0.1, right=0.84, bottom=0.2, top=0.9)
+    for pid, color_value in zip(pids, color_values):
         y = np.full(len(labels), np.nan)
         yerr = np.full((2, len(labels)), np.nan)
 
@@ -684,14 +695,13 @@ def plot_particle_decisions(
                 y[col] = mean
                 yerr[:, col] = mean - lo, hi - mean
 
-        color = cmap(norm(pid))
-        fraction = success_by_particle[pid]
+        color = cmap(norm(color_value))
         ax.errorbar(
             x, y, yerr=yerr,
-            marker="o", markersize=3, linewidth=1,
-            elinewidth=0.8, capsize=2, capthick=0.8,
+            marker="o", markersize=2.5, linewidth=0.7,
+            elinewidth=0.6, capsize=1.5, capthick=0.6,
             color=color,
-            label=f"{pid} (success={fraction:.1%})",
+            alpha=0.8,
         )
 
     ax.set_xticks(x)
@@ -706,41 +716,31 @@ def plot_particle_decisions(
     ax.grid(True, alpha=0.3)
     ax.set_title(f"{title}\n{subtitle}", fontsize=10)
 
-    # Reserve the right side for the per-particle legend and the bottom for a
-    # color scale showing the ascending particle-ID heatmap mapping.
     if pids:
-        ax.legend(
-            title="Particle ID (overall success fraction)",
-            loc="upper left",
-            bbox_to_anchor=(1.01, 1.0),
-            ncol=ncol,
-            fontsize=6,
-            title_fontsize=7,
-            frameon=False,
-            handlelength=1.5,
-            columnspacing=0.8,
-        )
         sm = ScalarMappable(norm=norm, cmap=cmap)
         sm.set_array([])
-        cbar = fig.colorbar(
-            sm, ax=ax, orientation="horizontal", pad=0.18, fraction=0.06, aspect=40
-        )
-        cbar.set_label("Particle ID — ascending heatmap color scale", fontsize=8)
-        if len(pids) <= 12:
-            cbar.set_ticks(pids)
+        cbar = fig.colorbar(sm, cax=fig.add_axes((0.88, 0.2, 0.025, 0.7)))
+        cbar.set_label(color_label, fontsize=8)
+        unique_values = np.unique(color_values)
+        if len(unique_values) <= 5:
+            cbar.set_ticks([float(value) for value in unique_values])
         else:
-            tick_indices = np.unique(np.linspace(0, len(pids) - 1, 7).round().astype(int))
-            cbar.set_ticks([pids[i] for i in tick_indices])
+            cbar.set_ticks([
+                float(value) for value in np.linspace(color_min, color_max, 5)
+            ])
 
+    color_description = (
+        "Color = mean birth time across shots with recorded decisions (earlier to later)."
+        if has_birth_times
+        else "Color = particle slot ID; birth-time data were unavailable."
+    )
     fig.text(
-        0.01, 0.005,
+        0.1, 0.035,
         f"{decision_policy}. Events in {n_shots_with_events}/{n_shots} shots. "
         "Points = mean; error bars = 95% Wilson binomial confidence intervals.\n"
-        "Legend success = correct decisions / all recorded decisions for that particle; "
-        "gaps = no recorded event. Particle IDs are simulation slot indices.",
+        f"{color_description} Gaps = no recorded event; per-particle success fractions are in the CSV.",
         fontsize=7, va="bottom",
     )
-    fig.tight_layout(rect=(0, 0.09, 0.78, 1))
     fig.savefig(output_path, dpi=dpi, bbox_inches="tight")
     plt.close(fig)
 
@@ -993,6 +993,11 @@ def evaluate_configuration(
             output_path=plot_path,
             n_shots=len(specs),
             n_shots_with_events=shots_with_events,
+            particle_birth_times={
+                pid: birth_sum[pid] / birth_n[pid]
+                for pid in birth_n
+                if birth_n[pid] > 0
+            },
             decision_policy=(
                 "All decisions included"
                 if args.all_decisions
