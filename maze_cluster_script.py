@@ -5,6 +5,7 @@ import sys
 import zlib
 import argparse
 import os
+import re
 import random
 import tomllib
 from pathlib import Path
@@ -217,6 +218,12 @@ def flush_stage():
             raise
         if not f.name.startswith("ckpt_"):
             f.unlink()
+    ring = sorted(
+        (f for f in Path(data).iterdir() if re.fullmatch(r"ckpt_\d+\.npz", f.name)),
+        key=lambda f: int(f.name[5:-4]),
+    )
+    for f in ring[:-20]:
+        f.unlink()
 
 if stage_dir is not None:
     atexit.register(flush_stage)  # normal end, finished, uncaught exceptions
@@ -314,6 +321,15 @@ if stage_dir is not None:
                 f.unlink()
 
 if resume_simulation:
+    if resume_ckpt == "ckpt_previous.npz":
+        current_ckpt = os.path.join(data, "ckpt_current.npz")
+        if os.path.exists(current_ckpt):
+            with np.load(current_ckpt) as current_state:
+                if np.all(
+                    np.isfinite(current_state["exit_trigger_time"])
+                    | current_state["dead_tracker"]
+                ):
+                    resume_ckpt = "ckpt_current.npz"
     checkpoint_previous = os.path.join(data, resume_ckpt)
     checkpoint_exists = os.path.exists(checkpoint_previous)
 
@@ -338,6 +354,11 @@ if resume_simulation:
             n_steps,
             resume_ckpt
         )
+        if stage_dir is not None:
+            for f in stage_dir.iterdir():
+                match = re.fullmatch(r"ckpt_(\d+)\.npz", f.name)
+                if match is not None and int(match.group(1)) > resume_step:
+                    f.unlink()
         checkpoint_num_particles = len(active_mask)
         if checkpoint_num_particles < num_particles:
             p = np.concatenate(
@@ -370,6 +391,12 @@ if resume_simulation:
         else:
             num_particles = checkpoint_num_particles
         resumed_from_checkpoint = True
+        if args.reseed_on_resume:
+            reseed = int(np.random.SeedSequence(
+                [args.seed, args.shot, zlib.crc32(args.run_id.encode()), resume_step]
+            ).generate_state(1)[0])
+            np.random.seed(reseed)
+            random.seed(reseed)
 
         print(
             f"Resuming from timestep {resume_step} "
@@ -384,6 +411,8 @@ if resume_simulation:
             time_loop = int(
                 np.ceil((desired_time - simulation_time) / chunk_duration)
             )
+        if np.all(np.isfinite(exit_trigger_time) | dead_tracker):
+            time_loop = 0
     else:
         print(f"No checkpoint found in {data}; starting this shot from scratch.")
 

@@ -24,6 +24,7 @@ PARAMETER_FLAGS = {
     "resume_simulation": "--resume",
     "seed": "--seed",
     "track_decisions": "--track-decisions",
+    "reseed_on_resume": "--reseed-on-resume",
     "zones_file": "--zones-file",
     "decision_flush_loops": "--decision-flush-loops",
     "stage_dir": "--stage-dir",
@@ -72,7 +73,7 @@ def generate_jobs(config_path, resume_override=None):
                 args = [sys.executable, str(WRAPPER)]
                 for key, value in parameters.items():
                     flag = PARAMETER_FLAGS[key]
-                    if key == "track_decisions":
+                    if key in {"track_decisions", "reseed_on_resume"}:
                         if value:
                             args.append(flag)
                     else:

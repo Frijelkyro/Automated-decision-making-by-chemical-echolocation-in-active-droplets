@@ -103,6 +103,11 @@ def resume_simulation_from_file(data, param_filename, maze, n_steps, ckpt_name="
                 if step > resume_step:
                     os.remove(os.path.join(data, filename))
 
+    for filename in os.listdir(data):
+        match = re.fullmatch(r"ckpt_(\d+)\.npz", filename)
+        if match is not None and int(match.group(1)) > resume_step:
+            os.remove(os.path.join(data, filename))
+
     if concentration is None:
         conc = _read_concentration(
             f"{conc_prefix}_{resume_step}.npz",

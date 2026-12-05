@@ -20,6 +20,7 @@ ap.add_argument("--bins", type=int, default=20, help="number of histogram bins")
 ap.add_argument("--roll-width", type=float, default=10.0, help="rolling window width in spawn time")
 ap.add_argument("--roll-step", type=float, default=2.0, help="distance between window centers")
 ap.add_argument("--min-count", type=int, default=5, help="min. particles in a window to draw its mean")
+ap.add_argument("--max-censored", type=float, default=0.05, help="max. censored fraction in a rolling window")
 ap.add_argument("--color-by-shot", action="store_true", help="color scatter points by shot instead of gray")
 ap.add_argument("--no-hist", action="store_true")
 ap.add_argument("--no-spawn", action="store_true")
@@ -50,7 +51,7 @@ for rid, p in runs.items():
     else:
         expected_n = p.get("num_particles", 60)
 
-    birth, exit_t, shot_id = [], [], []
+    birth, exit_birth, exit_t, shot_id, censored = [], [], [], [], []
     n_never, skipped = 0, []
     for k, f in enumerate(files):
         t = np.loadtxt(f, skiprows=1, usecols=0, ndmin=1)  # exit time - birth time, -1 = never exited
@@ -69,9 +70,11 @@ for rid, p in runs.items():
             b = np.arange(expected_n) / rate
         ok = t >= 0
         n_never += int((~ok).sum())
-        birth.append(b[ok])
+        birth.append(b)
+        exit_birth.append(b[ok])
         exit_t.append(t[ok])
         shot_id.append(np.full(ok.sum(), k))
+        censored.append(~ok)
 
     if skipped:
         print(f"[{rid}] rate={rate:g}: expected {expected_n} particles; "
@@ -86,8 +89,10 @@ for rid, p in runs.items():
         n_shots=len(birth),          # only shots actually used
         n_never=n_never,
         birth=np.concatenate(birth),
+        exit_birth=np.concatenate(exit_birth),
         exit=np.concatenate(exit_t),
         shot=np.concatenate(shot_id),
+        censored=np.concatenate(censored),
     )
 if not data:
     ap.error(f"no exit_times.txt found under {base} matching {args.runs}")
@@ -95,10 +100,12 @@ outdir = base / "exit_time"
 outdir.mkdir(parents=True, exist_ok=True)
 
 # ---------------- histogram: all individual particles pooled over shots ----------------
-if not args.no_hist:
-    edges = np.linspace(0, max(d["exit"].max() for d in data.values()), args.bins + 1)
+if not args.no_hist and any(len(d["exit"]) for d in data.values()):
+    edges = np.linspace(0, max(d["exit"].max() for d in data.values() if len(d["exit"])), args.bins + 1)
     fig, ax = plt.subplots(figsize=(9, 5))
     for rid, d in sorted(data.items(), key=lambda kv: kv[1]["rate"]):
+        if not len(d["exit"]):
+            continue
         ax.hist(d["exit"], bins=edges, density=True, alpha=0.5,
                 label=f"{rid}: emission rate {d['rate']:g} ({d['n_shots']} shots, {len(d['exit'])} particles)")
     ax.set(xlabel="Exit time - birth time [sim. time]", ylabel="Density", title=s["name"])
@@ -110,16 +117,18 @@ if not args.no_hist:
 # ---------------- exit time vs spawn time: scatter of all particles + rolling mean ----------------
 if not args.no_spawn:
     for rid, d in data.items():
-        x, y = d["birth"], d["exit"]
-        centers = np.arange(x.min(), x.max() + args.roll_step, args.roll_step)
+        x, y = d["exit_birth"], d["exit"]
+        centers = np.arange(d["birth"].min(), d["birth"].max() + args.roll_step, args.roll_step)
 
         mu, sem, cs = [], [], []
         for c in centers:
-            m = np.abs(x - c) <= args.roll_width / 2
-            if m.sum() >= args.min_count:
+            window = np.abs(d["birth"] - c) <= args.roll_width / 2
+            observed = np.abs(d["exit_birth"] - c) <= args.roll_width / 2
+            censored_fraction = d["censored"][window].mean()
+            if observed.sum() >= args.min_count and censored_fraction <= args.max_censored:
                 cs.append(c)
-                mu.append(y[m].mean())
-                sem.append(y[m].std(ddof=1) / np.sqrt(m.sum()))
+                mu.append(y[observed].mean())
+                sem.append(y[observed].std(ddof=1) / np.sqrt(observed.sum()))
         cs, mu, sem = map(np.array, (cs, mu, sem))
 
         fig, ax = plt.subplots(figsize=(9, 5))
