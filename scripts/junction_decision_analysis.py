@@ -12,6 +12,9 @@ pairs are *not* inferred by default. To audit missing events, provide an explici
 ``--expected-pairs`` CSV, or opt in to the stronger (and potentially false)
 assumption with ``--audit-all-junctions``.
 
+By default, only the first decision per particle/junction/shot is analyzed.
+Use ``--all-decisions`` to include re-entries as well.
+
 When a checkpoint is available, its simulation time, birth times, and spawned
 state are used per shot. Particles that have not spawned by the last completed
 simulation step are excluded from expected-pair audits and from any event rows
@@ -360,6 +363,30 @@ def event_progress_mask(events: dict[str, np.ndarray], meta: dict[str, Any], eli
     return keep
 
 
+def first_decision_mask(events: dict[str, np.ndarray], keep: np.ndarray) -> np.ndarray:
+    """Keep the earliest event per (particle, junction) within one shot."""
+    idx = np.flatnonzero(keep)
+    first_keep = np.zeros_like(keep)
+    if idx.size == 0:
+        return first_keep
+
+    order = np.lexsort((
+        events["step"][idx],
+        events["jlab"][idx],
+        events["pid"][idx],
+    ))
+    ordered_idx = idx[order]
+    ordered_pids = events["pid"][ordered_idx]
+    ordered_labels = events["jlab"][ordered_idx]
+    first = np.r_[
+        True,
+        (ordered_pids[1:] != ordered_pids[:-1])
+        | (ordered_labels[1:] != ordered_labels[:-1]),
+    ]
+    first_keep[ordered_idx[first]] = True
+    return first_keep
+
+
 # ---------------------------------------------------------------------------
 # Zone labels and optional expected-pair declarations
 # ---------------------------------------------------------------------------
@@ -546,7 +573,7 @@ def wilson_ci(successes: int, trials: int) -> tuple[float, float]:
     d = 1 + z*z/trials
     c = (p + z*z/(2*trials)) / d
     m = z * math.sqrt(p*(1-p)/trials + z*z/(4*trials**2)) / d
-    return max(0.0, c-m), min(1.0, c+m)
+    return max(0.0, min(p, c-m)), min(1.0, max(p, c+m))
 
 
 def particle_success_fractions(
@@ -617,6 +644,7 @@ def plot_particle_decisions(
     output_path: Path,
     n_shots: int,
     n_shots_with_events: int,
+    decision_policy: str,
     dpi: int,
 ) -> None:
     import matplotlib
@@ -706,7 +734,7 @@ def plot_particle_decisions(
 
     fig.text(
         0.01, 0.005,
-        f"Pooled recorded events: {n_shots_with_events}/{n_shots} shots. "
+        f"{decision_policy}. Events in {n_shots_with_events}/{n_shots} shots. "
         "Points = mean; error bars = 95% Wilson binomial confidence intervals.\n"
         "Legend success = correct decisions / all recorded decisions for that particle; "
         "gaps = no recorded event. Particle IDs are simulation slot indices.",
@@ -820,6 +848,7 @@ def evaluate_configuration(
     shots_without_files = 0
     shots_without_checkpoint = 0
     excluded_event_rows = 0
+    reentry_total = 0
     spawned_total = 0
     eligible_total = 0
     exited_total = 0
@@ -862,6 +891,13 @@ def evaluate_configuration(
 
             event_keep = event_progress_mask(events, meta, eligible)
             excluded_event_rows += int((~event_keep).sum())
+            if args.all_decisions:
+                reentry_events = 0
+            else:
+                first_keep = first_decision_mask(events, event_keep)
+                reentry_events = int(event_keep.sum() - first_keep.sum())
+                event_keep = first_keep
+            reentry_total += reentry_events
             if event_keep.any():
                 shots_with_events += 1
             total_events += int(event_keep.sum())
@@ -957,6 +993,11 @@ def evaluate_configuration(
             output_path=plot_path,
             n_shots=len(specs),
             n_shots_with_events=shots_with_events,
+            decision_policy=(
+                "All decisions included"
+                if args.all_decisions
+                else "First decision per particle and junction per shot"
+            ),
             dpi=args.dpi,
         )
     else:
@@ -995,6 +1036,7 @@ def evaluate_configuration(
         "exited_particles_sum": exited_total,
         "recorded_events_used": total_events,
         "event_rows_excluded_by_progress_or_invalidity": excluded_event_rows,
+        "reentry_events_discarded": reentry_total,
         "unique_particle_junction_pairs_observed": len(counts),
         "audit_expectation": requested_audit,
         "audit_assessable_shots": audit_assessable_shots,
@@ -1025,6 +1067,7 @@ def evaluate_configuration(
     print(f"Eligible spawned particles:        {eligible_total} (summed over shots)")
     print(f"Recorded events used in mean:      {total_events}")
     print(f"Event rows excluded (progress/invalid): {excluded_event_rows}")
+    print(f"Re-entry events discarded (not first): {reentry_total}")
     print(f"Unique particle/junction pairs:    {len(counts)}")
     print(f"Audit expectation:                 {requested_audit}")
     if audit_assessable_shots:
@@ -1081,6 +1124,10 @@ def main(argv: list[str] | None = None) -> int:
         help="opt in to expecting every eligible spawned particle at every junction in the zones file; "
              "this can overcount missing pairs when routes bypass junctions",
     )
+    parser.add_argument(
+        "--all-decisions", action="store_true",
+        help="count every decision event instead of only the first per particle/junction",
+    )
     parser.add_argument("--strict", action="store_true", help="return exit status 1 if any configuration audit fails or is incomplete")
     parser.add_argument("--dpi", type=int, default=200)
     args = parser.parse_args(argv)
@@ -1117,19 +1164,25 @@ def main(argv: list[str] | None = None) -> int:
 
     base_dir.mkdir(parents=True, exist_ok=True)
     summaries = []
+    configuration_errors = 0
     for run_id, group in groups.items():
         # Each invocation receives only the shots from this run_id. Its sums,
         # labels, event counts, and plot are created fresh inside that call.
-        summary = evaluate_configuration(
-            run_id=run_id,
-            specs=group,
-            files_by_shot=files_by_shot,
-            args=args,
-            root=root,
-            series_name=series_name,
-            config_dir=base_dir / run_id,
-            expected_pairs_by_shot=expected_pairs_by_shot,
-        )
+        try:
+            summary = evaluate_configuration(
+                run_id=run_id,
+                specs=group,
+                files_by_shot=files_by_shot,
+                args=args,
+                root=root,
+                series_name=series_name,
+                config_dir=base_dir / run_id,
+                expected_pairs_by_shot=expected_pairs_by_shot,
+            )
+        except Exception as exc:
+            configuration_errors += 1
+            print(f"ERROR in {run_id}: {exc!r}", file=sys.stderr)
+            continue
         summaries.append(summary)
 
     overview = base_dir / "configurations_overview.csv"
@@ -1154,14 +1207,17 @@ def main(argv: list[str] | None = None) -> int:
                 summary["unexpected_pairs"],
             ])
 
-    print(f"\n{len(summaries)} configuration(s) evaluated independently.")
+    print(
+        f"\n{len(summaries)} configuration(s) evaluated independently; "
+        f"{configuration_errors} failed."
+    )
     print(f"Results: {base_dir}")
     print(f"Overview: {overview}")
     for summary in summaries:
         print(f"  {summary['run_id']}: {summary['status']}")
 
     not_clean = any(summary["status"] in {"FAILED", "INCOMPLETE"} for summary in summaries)
-    return 1 if args.strict and not_clean else 0
+    return 1 if configuration_errors or (args.strict and not_clean) else 0
 
 
 if __name__ == "__main__":
